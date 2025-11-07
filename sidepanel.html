@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Click Doc — Sidebar</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <div class="status">
+      <span id="dot" class="dot"></span>
+      <span id="state">REC</span>
+    </div>
+    <div class="controls">
+      <button id="toggle">Pause</button>
+      <button id="shot">Snapshot</button>
+      <button id="clr">Clear</button>
+    </div>
+  </header>
+  <main>
+    <div id="storageInfo" style="padding:8px;margin:8px;border:1px solid #ddd;border-radius:8px;background:#f9f9f9;font-size:12px;">
+      <div>存储使用情况: <span id="storageStatus">计算中...</span></div>
+      <div id="storageWarning" style="color:#d93025;margin-top:4px;display:none;">⚠️ 存储空间即将用完，请导出并清理步骤</div>
+    </div>
+    <ul id="list"></ul>
+    <details id="debugSection" style="margin:8px;">
+      <summary>Debug Logs</summary>
+      <pre id="debugPre" style="white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto;margin:8px 0;padding:8px;border:1px solid #eee;border-radius:8px;background:#fafafa;"></pre>
+    </details>
+  </main>
+  <footer>
+    <button id="exportMd">Export MD</button>
+    <button id="exportHtml">Export HTML</button>
+    <button id="exportDebug">Export Debug</button>
+    <small class="hint">Hotkeys: Ctrl+Shift+R toggle • Ctrl+Shift+Y open sidebar</small>
+  </footer>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
