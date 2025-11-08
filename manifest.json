@@ -1,10 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Click Doc Builder — Sidebar Preview",
-  "version": "0.5.0",
-  "description": "Record clicks/inputs, annotate screenshots, with a live sidebar showing status and steps.",
+  "name": "Click Doc Builder - Screenshot & Annotation Tool",
+  "version": "1.0.0",
+  "description": "Record clicks, capture screenshots, add annotations and mosaics. Create step-by-step documentation with live sidebar preview.",
   "permissions": [
-    "tabs",
     "activeTab",
     "scripting",
     "storage",
@@ -19,7 +18,16 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Click Doc — toggle & open sidebar"
+    "default_title": "Click Doc Builder - Start Recording",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   },
   "content_scripts": [
     {
@@ -30,7 +38,7 @@
         "content.js"
       ],
       "run_at": "document_idle",
-      "all_frames": true
+      "all_frames": false
     }
   ],
   "commands": {
@@ -46,7 +54,7 @@
         "default": "Ctrl+Shift+Y",
         "mac": "Command+Shift+Y"
       },
-      "description": "Open the sidebar"
+      "description": "Open the documentation sidebar"
     }
   },
   "icons": {
@@ -54,5 +62,10 @@
     "32": "icon32.png",
     "48": "icon48.png",
     "128": "icon128.png"
+  },
+  "homepage_url": "https://github.com/yourusername/click-doc-builder",
+  "author": "Your Name",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self';"
   }
 }

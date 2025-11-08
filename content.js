@@ -96,13 +96,7 @@
     }
   }
 
-  const hl = document.createElement("div");
-  Object.assign(hl.style, {
-    position: "fixed", border: "2px solid red", background: "rgba(255,0,0,0.15)",
-    zIndex: 2147483647, pointerEvents: "none", display: "none", borderRadius: "50%"
-  });
-  document.documentElement.appendChild(hl);
-
+  
   window.addEventListener("click", (e) => {
     // 立即显示点击反馈
     showClickRipple(e.clientX, e.clientY);
@@ -121,10 +115,7 @@
       return;
     }
 
-    // 添加视觉高亮
     const rect = t.getBoundingClientRect();
-    showHL(rect);
-
     console.log("Processing click for element:", t.tagName, "Rect:", rect);
 
     // 使用统一的processEvent函数处理所有点击
@@ -165,9 +156,13 @@
       return;
     }
 
-    const selector = getNiceSelector(target);
+    // 获取用户设置
+    const { settings = {} } = await chrome.storage.local.get(["settings"]);
+    const useEnglish = settings.useEnglish || false;
+
+    const selector = getNiceSelector(target, useEnglish ? 'en' : 'zh');
     const text = getCleanText(target, kind);
-    const stepText = buildStepText(kind, selector, text, target);
+    const stepText = buildStepText(kind, selector, text, target, useEnglish ? 'en' : 'zh');
 
     // 获取元素位置信息用于标注
     const rect = target.getBoundingClientRect();
@@ -210,16 +205,24 @@
         return;
       }
 
-      // 在content script中添加标注
+      // 检查是否启用自动标注（可选功能）
       let finalImage = res.dataUrl;
       try {
-        console.log("Adding annotation to image");
-        finalImage = await addAnnotationToImage(res.dataUrl, rect, devicePixelRatio, stepText);
-        console.log("Annotation completed");
+        // 获取用户设置，默认不启用自动标注
+        const { settings = {} } = await chrome.storage.local.get(["settings"]);
+        const enableAutoAnnotation = settings.enableAutoAnnotation || false;
+
+        if (enableAutoAnnotation) {
+          console.log("Adding auto-annotation to image");
+          finalImage = await addAnnotationToImage(res.dataUrl, rect, devicePixelRatio, stepText);
+          console.log("Auto-annotation completed");
+        } else {
+          console.log("Using original screenshot without auto-annotation");
+        }
       } catch (annotationError) {
-        console.error("Annotation failed, using original image:", annotationError);
+        console.error("Auto-annotation failed, using original image:", annotationError);
         // 如果标注失败，使用原始截图
-        showToast("⚠️ 标注失败，使用原始截图");
+        showToast("⚠️ 自动标注失败，使用原始截图");
       }
 
       const step = {
@@ -375,52 +378,7 @@
     }, 1600);
   }
 
-  function showHL(r) {
-    // 不检查rect有效性，直接处理
-    const cx = r.x + r.width / 2;
-    const cy = r.y + r.height / 2;
-
-    // 固定使用50像素半径 + 8px padding
-    const radius = 58; // 50 + 8
-    const diameter = radius * 2;
-
-    hl.style.left = (cx - radius) + "px";
-    hl.style.top = (cy - radius) + "px";
-    hl.style.width = diameter + "px";
-    hl.style.height = diameter + "px";
-
-    // 添加动画效果
-    hl.style.transition = "all 0.3s ease-out";
-    hl.style.transform = "scale(0.8)";
-    hl.style.opacity = "0.8";
-
-    // 显示高亮
-    hl.style.display = "block";
-
-    // 动画展开效果
-    requestAnimationFrame(() => {
-      hl.style.transform = "scale(1)";
-      hl.style.opacity = "1";
-    });
-
-    // 延长显示时间
-    setTimeout(() => {
-      hl.style.transition = "opacity 0.2s ease-out";
-      hl.style.opacity = "0";
-      setTimeout(() => {
-        hl.style.display = "none";
-        hl.style.transition = "";
-        hl.style.transform = "";
-      }, 200);
-    }, 800);
-
-    logDebug("showHL displayed", {
-      rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
-      center: { x: Math.round(cx), y: Math.round(cy) },
-      radius: Math.round(radius)
-    });
-  }
-
+  
   function getCleanText(el, kind) {
     if (el instanceof HTMLInputElement && el.type === "password") return "•••";
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
@@ -431,37 +389,370 @@
     return t.slice(0, 80);
   }
 
-  function buildStepText(kind, selector, text, el) {
-    switch (kind) {
-      case "click": return `Click ${selector}${text ? ` — "${text}"` : ""}`;
-      case "input": return `Type ${text ? `"${text}" ` : ""}into ${selector}`;
-      case "change":
-        if (el instanceof HTMLSelectElement) {
-          const opt = el.selectedOptions?.[0]?.text?.trim() || text;
-          return `Select "${opt}" from ${selector}`;
-        } else if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-          return `${el.checked ? "Check" : "Uncheck"} ${selector}`;
+  function buildStepText(kind, selector, text, el, language = 'zh') {
+    // 定义中英文模板
+    const templates = {
+      click: {
+        zh: (selector, text, el) => {
+          if (isActionableElement(el)) {
+            return getActionDescription(selector, el, 'zh');
+          }
+          return text ? `点击"${text}"` : `点击${selector}`;
+        },
+        en: (selector, text, el) => {
+          if (isActionableElement(el)) {
+            return getActionDescription(selector, el, 'en');
+          }
+          return text ? `Click "${text}"` : `Click ${selector}`;
         }
-        return `Change ${selector}${text ? ` — "${text}"` : ""}`;
-      default: return `Interact ${selector}`;
+      },
+      input: {
+        zh: (selector, text) => {
+          if (text === "•••") {
+            return `在${selector}中输入密码`;
+          }
+          return text ? `在${selector}中输入"${text}"` : `在${selector}中输入内容`;
+        },
+        en: (selector, text) => {
+          if (text === "•••") {
+            return `Enter password in ${selector}`;
+          }
+          return text ? `Enter "${text}" in ${selector}` : `Enter text in ${selector}`;
+        }
+      },
+      change: {
+        zh: (selector, text, el) => {
+          if (el instanceof HTMLSelectElement) {
+            const opt = el.selectedOptions?.[0]?.text?.trim() || text;
+            return `从${selector}中选择"${opt}"`;
+          } else if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+            const action = el.checked ? "勾选" : "取消勾选";
+            return `${action}${selector}`;
+          }
+          return text ? `修改${selector}为"${text}"` : `修改${selector}`;
+        },
+        en: (selector, text, el) => {
+          if (el instanceof HTMLSelectElement) {
+            const opt = el.selectedOptions?.[0]?.text?.trim() || text;
+            return `Select "${opt}" from ${selector}`;
+          } else if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+            const action = el.checked ? "Check" : "Uncheck";
+            return `${action} ${selector}`;
+          }
+          return text ? `Change ${selector} to "${text}"` : `Modify ${selector}`;
+        }
+      },
+      default: {
+        zh: (selector) => `操作${selector}`,
+        en: (selector) => `Interact with ${selector}`
+      }
+    };
+
+    // 根据语言选择模板
+    const template = templates[kind]?.[language] || templates.default[language];
+
+    return template(selector, text, el);
+  }
+
+  // 判断是否是可操作的元素（按钮、链接等）
+  function isActionableElement(el) {
+    const tagName = el.tagName.toLowerCase();
+    return ['button', 'a'].includes(tagName) ||
+           (tagName === 'input' && ['button', 'submit', 'reset'].includes(el.type));
+  }
+
+  // 获取动作描述
+  function getActionDescription(selector, el, language = 'zh') {
+    const tagName = el.tagName.toLowerCase();
+    const text = el.textContent?.trim() || el.value?.trim();
+
+    // 根据语言选择动词
+    const verbs = {
+      zh: {
+        default: '点击',
+        link: '访问链接',
+        submit: '提交表单'
+      },
+      en: {
+        default: 'Click',
+        link: 'Visit link',
+        submit: 'Submit form'
+      }
+    };
+
+    const lang = verbs[language];
+    let verb = lang.default;
+
+    if (tagName === 'a') {
+      verb = lang.link;
+    } else if (tagName === 'input' && el.type === 'submit') {
+      verb = lang.submit;
+    }
+
+    // 根据语言处理选择器描述
+    if (language === 'zh') {
+      // 如果选择器已经是动作描述（如"登录按钮"），直接使用
+      if (selector.includes('按钮') || selector.includes('链接')) {
+        return `${verb}${selector}`;
+      }
+      // 否则组合动作和对象
+      return text ? `${verb}"${text}"` : `${verb}${selector}`;
+    } else {
+      // 英文处理
+      if (selector.includes('button') || selector.includes('link')) {
+        return `${verb} ${selector}`;
+      }
+      return text ? `${verb} "${text}"` : `${verb} ${selector}`;
     }
   }
 
-  function getNiceSelector(el) {
+  function getNiceSelector(el, language = 'zh') {
     if (!(el instanceof Element)) return "";
-    if (el.id) return `#${el.id}`;
+
+    // 首先尝试获取友好的元素名称
+    const friendlyName = getFriendlyElementName(el, language);
+    if (friendlyName) return friendlyName;
+
+    // 如果没有友好名称，回退到传统选择器（简化版）
+    if (el.id && !el.id.includes('_') && !el.id.match(/^[a-f0-9-]+$/i)) {
+      // 如果ID不是自动生成的，显示简化的ID
+      return '#' + el.id.replace(/_input$|_btn$|_field$/i, '');
+    }
+
+    // 生成简化的选择器
     const parts = [];
     let node = el;
-    while (node && node.nodeType === 1 && parts.length < 4) {
-      let sel = node.nodeName.toLowerCase();
-      if (node.className && typeof node.className === "string") {
-        const cls = node.className.trim().split(/\s+/).slice(0, 2).join(".");
-        if (cls) sel += "." + cls;
-      }
+    while (node && node.nodeType === 1 && parts.length < 2) { // 减少层级
+      let sel = getSimpleNodeName(node, language);
       parts.unshift(sel);
       node = node.parentElement;
     }
     return parts.join(" > ");
+  }
+
+  // 获取友好的元素名称
+  function getFriendlyElementName(el, language = 'zh') {
+    if (!(el instanceof Element)) return "";
+
+    // 1. 检查常见的可交互元素
+    const tagName = el.tagName.toLowerCase();
+
+    // 2. 检查各种文本内容来源
+    const textSources = [
+      // 按钮文本
+      () => {
+        if (tagName === 'button' || (tagName === 'input' && ['button', 'submit'].includes(el.type))) {
+          return el.textContent?.trim() || el.value?.trim();
+        }
+        return null;
+      },
+
+      // 链接文本
+      () => {
+        if (tagName === 'a') {
+          return el.textContent?.trim() || el.title?.trim();
+        }
+        return null;
+      },
+
+      // label关联的文本
+      () => {
+        if (['input', 'textarea', 'select'].includes(tagName)) {
+          // 通过for属性查找关联的label
+          const id = el.id;
+          if (id) {
+            const label = document.querySelector(`label[for="${id}"]`);
+            if (label) return label.textContent?.trim();
+          }
+
+          // 查找父级或相邻的label
+          const parentLabel = el.closest('label');
+          if (parentLabel) {
+            return parentLabel.textContent?.trim();
+          }
+
+          // 查找前面的文本节点或描述
+          const prevElement = el.previousElementSibling;
+          if (prevElement) {
+            const text = prevElement.textContent?.trim();
+            if (text && text.length < 50) return text;
+          }
+        }
+        return null;
+      },
+
+      // placeholder
+      () => el.placeholder?.trim(),
+
+      // aria-label
+      () => el.getAttribute('aria-label')?.trim(),
+
+      // title属性
+      () => el.title?.trim(),
+
+      // 图标的alt文本或title
+      () => {
+        if (tagName === 'img') {
+          return el.alt?.trim() || el.title?.trim();
+        }
+        return null;
+      }
+    ];
+
+    // 依次尝试各种文本来源
+    for (const getText of textSources) {
+      const text = getText();
+      if (text && text.length > 0 && text.length < 100) { // 限制长度
+        // 清理文本
+        return cleanElementText(text);
+      }
+    }
+
+    // 3. 基于元素类型和属性的智能推断
+    return inferElementPurpose(el, language);
+  }
+
+  // 简化节点名称
+  function getSimpleNodeName(node, language = 'zh') {
+    const tagName = node.tagName.toLowerCase();
+
+    // 定义中英文元素名称
+    const simpleNames = {
+      zh: {
+        'button': '按钮',
+        'input': '输入框',
+        'textarea': '文本区域',
+        'select': '下拉菜单',
+        'a': '链接',
+        'img': '图片',
+        'div': '区域',
+        'span': '文本'
+      },
+      en: {
+        'button': 'button',
+        'input': 'input field',
+        'textarea': 'text area',
+        'select': 'dropdown',
+        'a': 'link',
+        'img': 'image',
+        'div': 'area',
+        'span': 'text'
+      }
+    };
+
+    const langNames = simpleNames[language] || simpleNames.zh;
+
+    // 如果有对应语言的名称，使用它
+    if (langNames[tagName]) {
+      return langNames[tagName];
+    }
+
+    // 否则使用英文标签名
+    return tagName;
+  }
+
+  // 清理元素文本
+  function cleanElementText(text) {
+    if (!text) return '';
+
+    return text
+      .replace(/\s+/g, ' ') // 合并空白字符
+      .replace(/[•·]/g, '') // 移除点符号
+      .replace(/\*+/g, '') // 移除星号
+      .replace(/^\s+|\s+$/g, '') // 去除首尾空白
+      .slice(0, 30); // 限制长度
+  }
+
+  // 智能推断元素用途
+  function inferElementPurpose(el, language = 'zh') {
+    const tagName = el.tagName.toLowerCase();
+    const id = el.id?.toLowerCase() || '';
+    const className = el.className?.toLowerCase() || '';
+    const name = el.name?.toLowerCase() || '';
+    const type = el.type?.toLowerCase() || '';
+
+    // 定义中英文元素用途
+    const purposes = {
+      zh: {
+        password: '密码框',
+        username: '用户名框',
+        email: '邮箱框',
+        search: '搜索框',
+        submit: '提交按钮',
+        loginBtn: '登录按钮',
+        loginArea: '登录区域',
+        checkbox: '复选框',
+        radio: '单选按钮',
+        file: '文件选择',
+        date: '日期选择',
+        time: '时间选择',
+        number: '数字输入',
+        default: '输入框'
+      },
+      en: {
+        password: 'password field',
+        username: 'username field',
+        email: 'email field',
+        search: 'search box',
+        submit: 'submit button',
+        loginBtn: 'login button',
+        loginArea: 'login area',
+        checkbox: 'checkbox',
+        radio: 'radio button',
+        file: 'file input',
+        date: 'date picker',
+        time: 'time picker',
+        number: 'number input',
+        default: 'input field'
+      }
+    };
+
+    const lang = purposes[language] || purposes.zh;
+
+    // 密码相关
+    if (type === 'password' || id.includes('password') || id.includes('pass') || name.includes('password')) {
+      return lang.password;
+    }
+
+    // 用户名相关
+    if (id.includes('username') || id.includes('user') || name.includes('username') || name.includes('user')) {
+      return lang.username;
+    }
+
+    // 邮箱相关
+    if (type === 'email' || id.includes('email') || name.includes('email')) {
+      return lang.email;
+    }
+
+    // 搜索相关
+    if (id.includes('search') || className.includes('search') || name.includes('search')) {
+      return lang.search;
+    }
+
+    // 提交按钮
+    if (type === 'submit' || id.includes('submit') || className.includes('submit')) {
+      return lang.submit;
+    }
+
+    // 登录相关
+    if (id.includes('login') || className.includes('login')) {
+      return tagName === 'button' ? lang.loginBtn : lang.loginArea;
+    }
+
+    // 基于类型的推断
+    if (tagName === 'input') {
+      switch (type) {
+        case 'checkbox': return lang.checkbox;
+        case 'radio': return lang.radio;
+        case 'file': return lang.file;
+        case 'date': return lang.date;
+        case 'time': return lang.time;
+        case 'number': return lang.number;
+        default: return lang.default;
+      }
+    }
+
+    return getSimpleNodeName(el, language);
   }
 
   async function saveStep(step) {
@@ -663,36 +954,21 @@
           const w = Math.round(rect.width * scale);
           const h = Math.round(rect.height * scale);
 
-          // 绘制简洁的单个红色圆圈
-          const cx = x + w / 2;
-          const cy = y + h / 2;
-
-          // 固定使用50像素半径的圆圈，简单明了
-          const radius = 50; // 固定50像素半径
-          console.log("Drawing circle with 50px radius at position:", x, y);
-
-          // 单一红色圆圈 - 简洁清晰，但更明显
-          ctx.lineWidth = Math.max(3 * scale, 3); // 增加线宽
-          ctx.strokeStyle = "red";
-          ctx.fillStyle = "rgba(255, 0, 0, 0.25)"; // 增加填充透明度，更明显
-          ctx.beginPath();
-          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          // 添加步骤标题背景
-          const headerH = Math.max(45 * scale, 45);
+          
+          // 添加步骤标题背景 - 根据图片尺寸动态调整
+          const baseFontSize = Math.max(img.width / 25, 16); // 根据图片宽度计算基础字体大小，最小16px
+          const headerH = Math.max(baseFontSize * 2.2, 40); // 标题高度为字体大小的2.2倍
           ctx.fillStyle = "rgba(0,0,0,0.7)";
           ctx.fillRect(0, 0, img.width, headerH);
 
-          // 添加步骤标题文字
+          // 添加步骤标题文字 - 动态字体大小
           ctx.fillStyle = "white";
-          ctx.font = `bold ${Math.max(18 * scale, 18)}px system-ui, sans-serif`;
+          ctx.font = `bold ${baseFontSize}px system-ui, sans-serif`;
           ctx.shadowColor = "rgba(0,0,0,0.5)";
-          ctx.shadowBlur = Math.max(4 * scale, 4);
-          ctx.shadowOffsetX = Math.max(2 * scale, 2);
-          ctx.shadowOffsetY = Math.max(2 * scale, 2);
-          ctx.fillText(stepText.slice(0, 120), Math.max(16 * scale, 16), headerH - Math.max(15 * scale, 15));
+          ctx.shadowBlur = Math.max(baseFontSize / 6, 2);
+          ctx.shadowOffsetX = Math.max(baseFontSize / 10, 1);
+          ctx.shadowOffsetY = Math.max(baseFontSize / 10, 1);
+          ctx.fillText(stepText.slice(0, 120), Math.max(baseFontSize * 0.8, 12), headerH - Math.max(baseFontSize * 0.4, 8));
 
           // 重置阴影
           ctx.shadowColor = "transparent";
@@ -700,14 +976,15 @@
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 0;
 
-          // 在右下角添加点击指示器
-          const indicatorSize = Math.max(30 * scale, 30);
-          const indicatorX = img.width - indicatorSize - Math.max(20 * scale, 20);
-          const indicatorY = img.height - indicatorSize - Math.max(20 * scale, 20);
+          // 在右下角添加点击指示器 - 根据图片尺寸动态调整
+          const indicatorSize = Math.max(img.width / 20, baseFontSize); // 指示器大小根据图片宽度和字体大小调整
+          const margin = Math.max(img.width / 40, 10);
+          const indicatorX = img.width - indicatorSize - margin;
+          const indicatorY = img.height - indicatorSize - margin;
 
           ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
           ctx.strokeStyle = "red";
-          ctx.lineWidth = Math.max(3 * scale, 3);
+          ctx.lineWidth = Math.max(baseFontSize / 8, 2);
           ctx.beginPath();
           ctx.arc(indicatorX + indicatorSize/2, indicatorY + indicatorSize/2, indicatorSize/3, 0, Math.PI * 2);
           ctx.fill();

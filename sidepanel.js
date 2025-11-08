@@ -15,6 +15,9 @@ document.addEventListener('DOMContentLoaded', function() {
   const dotEl = document.getElementById("dot");
   const storageStatusEl = document.getElementById("storageStatus");
   const storageWarningEl = document.getElementById("storageWarning");
+  const autoAnnotationToggle = document.getElementById("autoAnnotationToggle");
+  const languageToggle = document.getElementById("languageToggle");
+  const languageText = document.getElementById("languageText");
 
   // 调试：检查按钮是否正确获取
   console.log("All buttons found:", {
@@ -266,6 +269,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <div class="btns">
             <button class="up" data-idx="${idx}">↑</button>
             <button class="down" data-idx="${idx}">↓</button>
+            <button class="mosaic" data-idx="${idx}">🎭</button>
             <button class="del" data-idx="${idx}">🗑</button>
           </div>
         </div>
@@ -281,6 +285,7 @@ document.addEventListener('DOMContentLoaded', function() {
     listEl.querySelectorAll(".edit").forEach(i => i.addEventListener("change", onEdit));
     listEl.querySelectorAll(".up").forEach(b => b.addEventListener("click", onUp));
     listEl.querySelectorAll(".down").forEach(b => b.addEventListener("click", onDown));
+    listEl.querySelectorAll(".mosaic").forEach(b => b.addEventListener("click", onMosaic));
     listEl.querySelectorAll(".del").forEach(b => b.addEventListener("click", onDel));
   }
 
@@ -320,6 +325,38 @@ document.addEventListener('DOMContentLoaded', function() {
     saveSteps();
   }
 
+  // 马赛克编辑时的侧边栏宽度控制
+  function expandSidebarForMosaic() {
+    // 扩展侧边栏宽度以获得更大编辑空间
+    document.body.style.width = '680px'; // 增加到680px
+    document.body.style.transition = 'width 0.3s ease';
+
+    // 扩展模态框内容区域以充分利用增加的空间
+    const modalContent = document.getElementById('mosaicDialogContent');
+    if (modalContent) {
+      modalContent.style.width = '95vw'; // 进一步增加编辑器宽度
+    }
+
+    // 短暂延迟后重新触发缩放计算
+    setTimeout(() => {
+      if (typeof fitCanvasToContainer === 'function') {
+        fitCanvasToContainer();
+      }
+    }, 350);
+  }
+
+  function resetSidebarWidth() {
+    // 恢复默认宽度
+    document.body.style.width = '360px';
+    document.body.style.transition = 'width 0.3s ease';
+
+    // 恢复模态框内容区域大小
+    const modalContent = document.getElementById('mosaicDialogContent');
+    if (modalContent) {
+      modalContent.style.width = '92vw';
+    }
+  }
+
   function onUp(e) {
     const i = Number(e.target.dataset.idx);
     if (i <= 0) return;
@@ -342,10 +379,228 @@ document.addEventListener('DOMContentLoaded', function() {
     saveSteps();
   }
 
+  // 马赛克编辑功能 - 画笔模式
+  let currentMosaicIndex = -1;
+  let originalImageData = null;
+  let currentImageData = null;
+  let isDrawing = false;
+  let lastDrawPos = null;
+  let canvasScale = 1; // 缩放比例
+  let originalCanvasWidth = 0;
+  let originalCanvasHeight = 0;
+
+  function onMosaic(e) {
+    currentMosaicIndex = Number(e.target.dataset.idx);
+    const step = steps[currentMosaicIndex];
+    if (!step || !step.image) return;
+
+    // 扩展侧边栏宽度
+    expandSidebarForMosaic();
+
+    const modal = document.getElementById('mosaicModal');
+    const canvas = document.getElementById('mosaicCanvas');
+    const ctx = canvas.getContext('2d');
+
+    modal.style.display = 'block';
+
+    const img = new Image();
+    img.onload = function() {
+      // 保存原始尺寸
+      originalCanvasWidth = img.width;
+      originalCanvasHeight = img.height;
+
+      // 设置canvas的实际像素尺寸
+      canvas.width = img.width;
+      canvas.height = img.height;
+      ctx.drawImage(img, 0, 0);
+
+      originalImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      currentImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+      // 应用自适应缩放
+      setTimeout(() => {
+        fitCanvasToContainer();
+        updateBrushCursor();
+      }, 100); // 稍微延迟以确保DOM已更新
+
+      // 监听窗口大小变化
+      window.addEventListener('resize', fitCanvasToContainer);
+    };
+    img.src = step.image;
+  }
+
+  // 画笔光标更新函数
+  function updateBrushCursor() {
+    const brushCursor = document.getElementById('brushCursor');
+    const brushSize = parseInt(document.getElementById('brushSize').value);
+
+    // 考虑缩放的光标大小
+    const scaledBrushSize = brushSize * canvasScale;
+
+    brushCursor.style.width = scaledBrushSize + 'px';
+    brushCursor.style.height = scaledBrushSize + 'px';
+    brushCursor.style.marginLeft = -(scaledBrushSize / 2) + 'px';
+    brushCursor.style.marginTop = -(scaledBrushSize / 2) + 'px';
+    brushCursor.style.display = 'block';
+  }
+
+  // 圆形画笔马赛克函数
+  function applyMosaicBrush(imageData, centerX, centerY, brushRadius, pixelSize) {
+    const data = imageData.data;
+    const width = imageData.width;
+    const height = imageData.height;
+
+    // 计算圆形区域的边界
+    const startX = Math.max(0, Math.floor(centerX - brushRadius));
+    const startY = Math.max(0, Math.floor(centerY - brushRadius));
+    const endX = Math.min(width, Math.ceil(centerX + brushRadius));
+    const endY = Math.min(height, Math.ceil(centerY + brushRadius));
+
+    // 按像素块处理
+    for (let py = startY; py < endY; py += pixelSize) {
+      for (let px = startX; px < endX; px += pixelSize) {
+        // 检查像素块中心是否在圆形画笔范围内
+        const blockCenterX = px + pixelSize / 2;
+        const blockCenterY = py + pixelSize / 2;
+        const distance = Math.sqrt(
+          Math.pow(blockCenterX - centerX, 2) +
+          Math.pow(blockCenterY - centerY, 2)
+        );
+
+        if (distance <= brushRadius) {
+          // 计算这个像素块的平均颜色
+          let r = 0, g = 0, b = 0, a = 0;
+          let count = 0;
+
+          for (let dy = 0; dy < pixelSize && py + dy < endY; dy++) {
+            for (let dx = 0; dx < pixelSize && px + dx < endX; dx++) {
+              // 检查像素是否在圆形范围内
+              const pixelX = px + dx;
+              const pixelY = py + dy;
+              const pixelDistance = Math.sqrt(
+                Math.pow(pixelX - centerX, 2) +
+                Math.pow(pixelY - centerY, 2)
+              );
+
+              if (pixelDistance <= brushRadius) {
+                const idx = (pixelY * width + pixelX) * 4;
+                r += data[idx];
+                g += data[idx + 1];
+                b += data[idx + 2];
+                a += data[idx + 3];
+                count++;
+              }
+            }
+          }
+
+          if (count > 0) {
+            r = Math.round(r / count);
+            g = Math.round(g / count);
+            b = Math.round(b / count);
+            a = Math.round(a / count);
+
+            // 填充圆形区域内的像素
+            for (let dy = 0; dy < pixelSize && py + dy < endY; dy++) {
+              for (let dx = 0; dx < pixelSize && px + dx < endX; dx++) {
+                const pixelX = px + dx;
+                const pixelY = py + dy;
+                const pixelDistance = Math.sqrt(
+                  Math.pow(pixelX - centerX, 2) +
+                  Math.pow(pixelY - centerY, 2)
+                );
+
+                if (pixelDistance <= brushRadius) {
+                  const idx = (pixelY * width + pixelX) * 4;
+                  data[idx] = r;
+                  data[idx + 1] = g;
+                  data[idx + 2] = b;
+                  data[idx + 3] = a;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return imageData;
+  }
+
+  // 计算并应用画布缩放
+  function fitCanvasToContainer() {
+    const canvas = document.getElementById('mosaicCanvas');
+    const container = document.getElementById('canvasContainer');
+
+    if (!originalCanvasWidth || !originalCanvasHeight) return;
+
+    const containerWidth = container.clientWidth - 40; // 留一些padding
+    const containerHeight = window.innerHeight * 0.6 - 80; // 70vh高度减去padding和其他元素
+
+    const scaleX = containerWidth / originalCanvasWidth;
+    const scaleY = containerHeight / originalCanvasHeight;
+    canvasScale = Math.min(scaleX, scaleY, 1); // 不放大，只缩小
+
+    // 设置canvas的显示尺寸
+    canvas.style.width = (originalCanvasWidth * canvasScale) + 'px';
+    canvas.style.height = (originalCanvasHeight * canvasScale) + 'px';
+
+    console.log('Canvas scaled to:', canvasScale, 'Container size:', containerWidth, 'x', containerHeight, 'Display size:',
+      originalCanvasWidth * canvasScale, 'x', originalCanvasHeight * canvasScale);
+  }
+
+  // 重置到原始图像
+  function resetToOriginal() {
+    const canvas = document.getElementById('mosaicCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.putImageData(originalImageData, 0, 0);
+    currentImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  }
+
+  // 从最后绘制位置到当前位置的插值涂抹
+  function drawMosaicLine(fromX, fromY, toX, toY) {
+    const brushRadius = parseInt(document.getElementById('brushSize').value) / 2;
+    const pixelSize = parseInt(document.getElementById('mosaicSize').value);
+
+    if (!currentImageData) return;
+
+    // 计算两点间的距离
+    const distance = Math.sqrt(Math.pow(toX - fromX, 2) + Math.pow(toY - fromY, 2));
+
+    if (distance < 2) {
+      // 距离很近，直接涂抹目标位置
+      currentImageData = applyMosaicBrush(currentImageData, toX, toY, brushRadius, pixelSize);
+    } else {
+      // 距离较远，进行插值涂抹
+      const steps = Math.ceil(distance / 2);
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = fromX + (toX - fromX) * t;
+        const y = fromY + (toY - fromY) * t;
+        currentImageData = applyMosaicBrush(currentImageData, x, y, brushRadius, pixelSize);
+      }
+    }
+
+    // 更新canvas显示
+    const canvas = document.getElementById('mosaicCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.putImageData(currentImageData, 0, 0);
+  }
+
   // 初始化
   async function init() {
-    const st = await chrome.storage.local.get(["steps", "recordingState", "recording", "debugLogs"]);
+    const st = await chrome.storage.local.get(["steps", "recordingState", "recording", "debugLogs", "settings"]);
     steps = st.steps || [];
+
+    // 加载设置
+    const settings = st.settings || {};
+    autoAnnotationToggle.checked = settings.enableAutoAnnotation || false;
+
+    // 加载语言设置
+    const useEnglish = settings.useEnglish || false;
+    languageToggle.checked = useEnglish;
+    if (languageText) {
+      languageText.textContent = useEnglish ? 'English descriptions' : '中文描述';
+    }
 
     // 优先使用新的recordingState，如果没有则从旧的recording迁移
     if (st.recordingState) {
@@ -552,6 +807,203 @@ document.addEventListener('DOMContentLoaded', function() {
     if (changes.debugLogs) {
       renderDebug(changes.debugLogs.newValue || []);
     }
+  });
+
+  // 马赛克模态框事件监听器 - 画笔模式
+  const mosaicModal = document.getElementById('mosaicModal');
+  const closeMosaicBtn = document.getElementById('closeMosaic');
+  const clearMosaicBtn = document.getElementById('clearMosaic');
+  const saveMosaicBtn = document.getElementById('saveMosaic');
+  const mosaicSizeSlider = document.getElementById('mosaicSize');
+  const mosaicSizeValue = document.getElementById('mosaicSizeValue');
+  const brushSizeSlider = document.getElementById('brushSize');
+  const brushSizeValue = document.getElementById('brushSizeValue');
+  const mosaicCanvas = document.getElementById('mosaicCanvas');
+  const brushCursor = document.getElementById('brushCursor');
+
+  // 关闭模态框
+  closeMosaicBtn.addEventListener('click', () => {
+    mosaicModal.style.display = 'none';
+    brushCursor.style.display = 'none';
+    currentMosaicIndex = -1;
+    originalImageData = null;
+    currentImageData = null;
+    lastDrawPos = null;
+    isDrawing = false;
+    canvasScale = 1;
+    originalCanvasWidth = 0;
+    originalCanvasHeight = 0;
+
+    // 恢复侧边栏宽度
+    resetSidebarWidth();
+
+    // 移除resize事件监听器
+    window.removeEventListener('resize', fitCanvasToContainer);
+  });
+
+  // 画笔大小滑块
+  brushSizeSlider.addEventListener('input', (e) => {
+    brushSizeValue.textContent = e.target.value;
+    updateBrushCursor();
+  });
+
+  // 马赛克强度滑块
+  mosaicSizeSlider.addEventListener('input', (e) => {
+    mosaicSizeValue.textContent = e.target.value;
+  });
+
+  // 清除所有马赛克
+  clearMosaicBtn.addEventListener('click', () => {
+    resetToOriginal();
+  });
+
+  // 保存马赛克修改
+  saveMosaicBtn.addEventListener('click', () => {
+    if (currentMosaicIndex >= 0 && currentMosaicIndex < steps.length) {
+      const canvas = document.getElementById('mosaicCanvas');
+      const modifiedImageUrl = canvas.toDataURL('image/png');
+      steps[currentMosaicIndex].image = modifiedImageUrl;
+      saveSteps();
+      render();
+      mosaicModal.style.display = 'none';
+      brushCursor.style.display = 'none';
+      currentMosaicIndex = -1;
+      originalImageData = null;
+      currentImageData = null;
+      lastDrawPos = null;
+      isDrawing = false;
+      canvasScale = 1;
+      originalCanvasWidth = 0;
+      originalCanvasHeight = 0;
+
+      // 恢复侧边栏宽度
+      resetSidebarWidth();
+
+      // 移除resize事件监听器
+      window.removeEventListener('resize', fitCanvasToContainer);
+    }
+  });
+
+  // Canvas 鼠标事件 - 画笔涂抹
+  mosaicCanvas.addEventListener('mouseenter', () => {
+    console.log('Mouse entered canvas, showing brush cursor');
+    updateBrushCursor();
+  });
+
+  mosaicCanvas.addEventListener('mouseleave', () => {
+    console.log('Mouse left canvas, hiding brush cursor');
+    brushCursor.style.display = 'none';
+    if (isDrawing) {
+      isDrawing = false;
+      lastDrawPos = null;
+    }
+  });
+
+  mosaicCanvas.addEventListener('mousemove', (e) => {
+    const rect = mosaicCanvas.getBoundingClientRect();
+
+    // 考虑缩放比例的坐标转换
+    const canvasX = (e.clientX - rect.left) / canvasScale;
+    const canvasY = (e.clientY - rect.top) / canvasScale;
+
+    // 更新画笔光标位置 - 光标大小也需要相应缩放
+    const brushRadius = parseInt(brushSizeSlider.value) / 2;
+    const scaledBrushRadius = brushRadius * canvasScale;
+    brushCursor.style.left = (e.clientX - scaledBrushRadius) + 'px';
+    brushCursor.style.top = (e.clientY - scaledBrushRadius) + 'px';
+    brushCursor.style.display = 'block';
+
+    // 根据绘制状态改变光标颜色
+    if (isDrawing) {
+      brushCursor.style.borderColor = '#00ff00';
+      brushCursor.style.boxShadow = '0 0 0 2px rgba(255,255,255,0.8), 0 0 20px rgba(0,255,0,0.8)';
+      brushCursor.style.background = 'rgba(0,255,0,0.2)';
+    } else {
+      brushCursor.style.borderColor = '#ff0000';
+      brushCursor.style.boxShadow = '0 0 0 2px rgba(255,255,255,0.8), 0 0 15px rgba(255,0,0,0.6)';
+      brushCursor.style.background = 'rgba(255,0,0,0.15)';
+    }
+
+    // 如果正在绘制，连续涂抹
+    if (isDrawing) {
+      if (lastDrawPos) {
+        drawMosaicLine(lastDrawPos.x, lastDrawPos.y, canvasX, canvasY);
+      } else {
+        // 第一次涂抹
+        const pixelSize = parseInt(mosaicSizeSlider.value);
+        currentImageData = applyMosaicBrush(currentImageData, canvasX, canvasY, brushRadius, pixelSize);
+        const ctx = mosaicCanvas.getContext('2d');
+        ctx.putImageData(currentImageData, 0, 0);
+      }
+      lastDrawPos = { x: canvasX, y: canvasY };
+    }
+  });
+
+  mosaicCanvas.addEventListener('mousedown', (e) => {
+    isDrawing = true;
+    const rect = mosaicCanvas.getBoundingClientRect();
+
+    // 考虑缩放比例的坐标转换
+    const canvasX = (e.clientX - rect.left) / canvasScale;
+    const canvasY = (e.clientY - rect.top) / canvasScale;
+
+    lastDrawPos = { x: canvasX, y: canvasY };
+
+    // 更新光标为激活状态
+    brushCursor.style.borderColor = '#00ff00';
+    brushCursor.style.boxShadow = '0 0 0 2px rgba(255,255,255,0.8), 0 0 20px rgba(0,255,0,0.8)';
+    brushCursor.style.background = 'rgba(0,255,0,0.2)';
+
+    // 立即在点击位置涂抹
+    const brushRadius = parseInt(brushSizeSlider.value) / 2;
+    const pixelSize = parseInt(mosaicSizeSlider.value);
+    currentImageData = applyMosaicBrush(currentImageData, canvasX, canvasY, brushRadius, pixelSize);
+    const ctx = mosaicCanvas.getContext('2d');
+    ctx.putImageData(currentImageData, 0, 0);
+  });
+
+  mosaicCanvas.addEventListener('mouseup', () => {
+    isDrawing = false;
+    lastDrawPos = null;
+
+    // 更新光标为非激活状态
+    brushCursor.style.borderColor = '#ff0000';
+    brushCursor.style.boxShadow = '0 0 0 2px rgba(255,255,255,0.8), 0 0 15px rgba(255,0,0,0.6)';
+    brushCursor.style.background = 'rgba(255,0,0,0.15)';
+  });
+
+  // 防止鼠标离开canvas时还在绘制
+  document.addEventListener('mouseup', () => {
+    if (isDrawing) {
+      isDrawing = false;
+      lastDrawPos = null;
+
+      // 更新光标为非激活状态
+      brushCursor.style.borderColor = '#ff0000';
+      brushCursor.style.boxShadow = '0 0 0 2px rgba(255,255,255,0.8), 0 0 15px rgba(255,0,0,0.6)';
+      brushCursor.style.background = 'rgba(255,0,0,0.15)';
+    }
+  });
+
+  // 自动标注开关事件监听
+  autoAnnotationToggle.addEventListener('change', async (e) => {
+    const { settings = {} } = await chrome.storage.local.get(["settings"]);
+    settings.enableAutoAnnotation = e.target.checked;
+    await chrome.storage.local.set({ settings });
+    console.log('Auto-annotation setting changed to:', e.target.checked);
+  });
+
+  // 语言开关事件监听
+  languageToggle.addEventListener('change', async (e) => {
+    const { settings = {} } = await chrome.storage.local.get(["settings"]);
+    settings.useEnglish = e.target.checked;
+    await chrome.storage.local.set({ settings });
+
+    // 更新显示文本
+    if (languageText) {
+      languageText.textContent = e.target.checked ? 'English descriptions' : '中文描述';
+    }
+    console.log('Language setting changed to:', e.target.checked ? 'English' : 'Chinese');
   });
 
   // 启动初始化
